@@ -161,16 +161,23 @@ class ClaudeBudget:
         if use == "auto":
             use = has_media(params) or estimate > 0.5 * self._headroom(consumer, caps, cycle)
         if use:
-            count_kw = {k: params[k] for k in ("messages", "system", "tools") if k in params}
-            tags = self._tag_headers(consumer)
-            if tags:
-                count_kw["extra_headers"] = tags
-            try:
-                counted = client.messages.count_tokens(model=model, **count_kw).input_tokens
-                estimate = bound(int(counted) + extra_input_tokens)
-            except anthropic.APIError as exc:
-                log.info("claude_budget: count_tokens failed (%s); using char/4 heuristic", exc)
+            counted = self._count_tokens(client, params, consumer=consumer, default=None)
+            if counted is not None:
+                estimate = bound(counted + extra_input_tokens)
         return estimate
+
+    def _count_tokens(self, client: Any, params: Mapping[str, Any], *, consumer: str,
+                      default: int | None) -> int | None:
+        """Input tokens from the count endpoint, or ``default`` when it fails."""
+        count_kw = {k: params[k] for k in ("messages", "system", "tools") if k in params}
+        tags = self._tag_headers(consumer)
+        if tags:
+            count_kw["extra_headers"] = tags
+        try:
+            return int(client.messages.count_tokens(model=params["model"], **count_kw).input_tokens)
+        except anthropic.APIError as exc:
+            log.info("claude_budget: count_tokens failed (%s); using char/4 heuristic", exc)
+            return default
 
     def _after_spend(self, caps: Caps, cycle: Cycle) -> None:
         maybe_write_alert(
@@ -282,8 +289,12 @@ class ClaudeBudget:
                 raise TypeError(f"{req['custom_id']}: max_tokens is required")
             price_for(params["model"])
             params, _ = apply_defaults(params, default_effort=self.default_effort, allow_fallbacks=False)
+            tokens = heuristic_input_tokens(params)
+            if self.count_tokens_mode is True or (self.count_tokens_mode == "auto" and has_media(params)):
+                # A file or URL is a few characters here but thousands of tokens there.
+                tokens = self._count_tokens(client, params, consumer=consumer, default=tokens)
             estimate += worst_case_usd(
-                params["model"], heuristic_input_tokens(params), int(params["max_tokens"]),
+                params["model"], tokens, int(params["max_tokens"]),
                 cache_multiplier=cache_write_multiplier(params), batch=True,
             )
             prepared.append({"custom_id": req["custom_id"], "params": params})
