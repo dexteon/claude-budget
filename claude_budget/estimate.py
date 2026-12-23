@@ -72,14 +72,28 @@ def worst_case_usd(
     *,
     cache_multiplier: float = 1.0,
     batch: bool = False,
-    fallbacks: bool = False,
+    fallbacks: Any = None,
 ) -> float:
     """List-price upper bound: all input priced as (cache-write) input, plus
-    the full ``max_tokens`` as output. With refusal fallbacks enabled the
-    bound uses the most expensive model the request could be served by."""
-    candidates = [model, *(FALLBACK_CANDIDATES.get(model, ()) if fallbacks else ())]
-    worst = 0.0
-    for m in candidates:
+    the full ``max_tokens`` as output.
+
+    ``fallbacks`` is the request's own ``fallbacks`` value. Every attempt is
+    billed, so the bound adds the attempts up: ``"default"`` runs at most one
+    fallback (the dearest candidate is assumed), a list can run every entry.
+    Output that a declined attempt wrote is input to the next one."""
+
+    def attempt(m: str, tokens_in: int, tokens_out: int) -> float:
         p = price_for(m)
-        worst = max(worst, (input_tokens * p.input * cache_multiplier + max_tokens * p.output) / MTOK)
-    return worst * (BATCH_DISCOUNT if batch else 1.0)
+        return (tokens_in * p.input * cache_multiplier + tokens_out * p.output) / MTOK
+
+    total = attempt(model, input_tokens, max_tokens)
+    if fallbacks == "default":
+        total += max((attempt(m, input_tokens + max_tokens, max_tokens)
+                      for m in FALLBACK_CANDIDATES.get(model, ())), default=0.0)
+    elif fallbacks:
+        tokens_in = input_tokens + max_tokens
+        for entry in _plain(fallbacks):
+            tokens_out = int(entry.get("max_tokens") or max_tokens)
+            total += attempt(entry["model"], tokens_in, tokens_out)
+            tokens_in += tokens_out
+    return total * (BATCH_DISCOUNT if batch else 1.0)

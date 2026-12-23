@@ -149,7 +149,7 @@ class ClaudeBudget:
         model = params["model"]
         max_tokens = int(params["max_tokens"])
         mult = cache_write_multiplier(params)
-        fallbacks = "fallbacks" in params
+        fallbacks = params.get("fallbacks")
 
         def bound(n: int) -> float:
             return worst_case_usd(model, n, max_tokens, cache_multiplier=mult, fallbacks=fallbacks)

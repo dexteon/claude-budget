@@ -258,9 +258,9 @@ def test_count_tokens_used_for_media_in_auto_mode(make_budget, fake_client):
            messages=[{"role": "user", "content": content}])
     methods = [m for _, m, _ in fake_client.calls]
     assert methods[0] == "count_tokens"
-    # estimate based on 1500 counted tokens at the fallback-bounded rate, not 100k chars/4
+    # estimate based on 1500 counted tokens for both possible attempts, not 100k chars/4
     row = b.ledger.rows()[0]
-    assert row["estimate_usd"] == pytest.approx((1500 * 5 + 1000 * 25) / 1e6)
+    assert row["estimate_usd"] == pytest.approx((1500 * 2 + 1000 * 10 + 2500 * 5 + 1000 * 25) / 1e6)
 
 
 def test_count_tokens_skipped_when_cheap(make_budget, fake_client):

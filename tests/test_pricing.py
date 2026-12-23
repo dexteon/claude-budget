@@ -92,8 +92,12 @@ def test_unknown_model_is_strict_by_default():
 def test_worst_case_and_fallback_bound():
     base = worst_case_usd("claude-opus-5-5", 1000, 1000)
     assert base == pytest.approx((1000 * 4 + 1000 * 20) / M)
-    with_fb = worst_case_usd("claude-opus-5-5", 1000, 1000, fallbacks=True)
-    assert with_fb == pytest.approx((1000 * 5 + 1000 * 25) / M)  # Opus 4.8 / Opus 5 rates
+    # Both attempts are billed: Opus 5.5, then Opus 5 / 4.8 with the first output as extra input.
+    with_fb = worst_case_usd("claude-opus-5-5", 1000, 1000, fallbacks="default")
+    assert with_fb == pytest.approx(base + (2000 * 5 + 1000 * 25) / M)
+    listed = worst_case_usd("claude-opus-5-5", 1000, 1000,
+                            fallbacks=[{"model": "claude-fable-5-1", "max_tokens": 500}, {"model": "claude-opus-5"}])
+    assert listed == pytest.approx(base + (2000 * 10 + 500 * 50) / M + (2500 * 5 + 1000 * 25) / M)
     assert worst_case_usd("claude-haiku-4-5", 1000, 1000, batch=True) == pytest.approx(3000 / M)
 
 
