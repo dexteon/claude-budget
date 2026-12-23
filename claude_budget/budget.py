@@ -294,7 +294,10 @@ class ClaudeBudget:
         try:
             batch = client.messages.batches.create(requests=prepared)
         except anthropic.APIError as exc:
-            self.ledger.finalize(row, status="error", cost_usd=0.0, error=str(exc)[:500])
+            # Same rule as _run: without an error status the batch may have been
+            # accepted, so keep the worst case on the books.
+            cost = 0.0 if isinstance(exc, anthropic.APIStatusError) else estimate
+            self.ledger.finalize(row, status="error", cost_usd=cost, error=str(exc)[:500])
             raise wrap_sdk_error(exc) from exc
         self.ledger.attach_batch(row, batch.id)
         return batch.id
