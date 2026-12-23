@@ -250,8 +250,7 @@ def test_timeout_keeps_worst_case_on_the_books(make_budget, fake_client):
 
 
 def test_error_inside_a_stream_keeps_worst_case_and_is_retryable(make_budget, fake_client):
-    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    fake_client.raise_exc = anthropic.APIStatusError("overloaded", response=httpx.Response(200, request=req), body=None)
+    fake_client.raise_exc = _sdk_error(anthropic.APIStatusError, 200)
     b = make_budget()
     with pytest.raises(RetryableAPIError):
         b.call("finance", model="claude-haiku-4-5", max_tokens=1000, messages=MSG, stream=True)
