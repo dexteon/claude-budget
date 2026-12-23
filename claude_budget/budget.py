@@ -234,8 +234,10 @@ class ClaudeBudget:
             else:
                 message = api.create(**params)
         except anthropic.APIStatusError as exc:
-            # The API answered with an error status: nothing was generated.
-            self.ledger.finalize(row, status="error", cost_usd=0.0,
+            # An error status means nothing was generated. An error event inside a
+            # stream carries the stream's own 200, and its tokens may be billed.
+            cost = 0.0 if exc.status_code >= 400 else estimate
+            self.ledger.finalize(row, status="error", cost_usd=cost,
                                  request_id=getattr(exc, "request_id", None), error=str(exc)[:500])
             raise wrap_sdk_error(exc) from exc
         except BaseException as exc:

@@ -249,6 +249,16 @@ def test_timeout_keeps_worst_case_on_the_books(make_budget, fake_client):
 # -- token counting -------------------------------------------------------------
 
 
+def test_error_inside_a_stream_keeps_worst_case_and_is_retryable(make_budget, fake_client):
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    fake_client.raise_exc = anthropic.APIStatusError("overloaded", response=httpx.Response(200, request=req), body=None)
+    b = make_budget()
+    with pytest.raises(RetryableAPIError):
+        b.call("finance", model="claude-haiku-4-5", max_tokens=1000, messages=MSG, stream=True)
+    row = b.ledger.rows()[0]
+    assert row["cost_usd"] == row["estimate_usd"] > 0
+
+
 def test_count_tokens_used_for_media_in_auto_mode(make_budget, fake_client):
     b = make_budget(count_tokens="auto")
     content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 400_000}},

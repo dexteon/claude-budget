@@ -110,7 +110,7 @@ def wrap_sdk_error(exc: BaseException) -> ClaudeAPIError:
     if isinstance(exc, anthropic.APIStatusError):
         if status == 402:
             return CredentialError(msg, original=exc, status_code=status, request_id=request_id)
-        if status is not None and (status >= 500 or status in (408, 409, 429)):
+        if status is not None and (status < 400 or status >= 500 or status in (408, 409, 429)):
             return RetryableAPIError(msg, original=exc, status_code=status, request_id=request_id)
         return NonRetryableAPIError(msg, original=exc, status_code=status, request_id=request_id)
     return NonRetryableAPIError(msg, original=exc, status_code=status, request_id=request_id)
