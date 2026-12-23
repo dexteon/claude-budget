@@ -16,6 +16,7 @@ Their cache-read price uses the standard 0.1x multiplier.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -81,6 +82,11 @@ def price_for(model: str, *, strict: bool = True) -> ModelPrice:
     key = model.removeprefix("anthropic.")
     if key in PRICING:
         return PRICING[key]
+    if not strict:
+        # Responses name the dated snapshot (claude-haiku-4-5-20251001), not the alias.
+        undated = re.sub(r"-\d{8}$", "", key)
+        if undated in PRICING:
+            return PRICING[undated]
     if strict:
         raise UnknownModel(f"No price for model {model!r}; add it to claude_budget.pricing.PRICING")
     return _MOST_EXPENSIVE

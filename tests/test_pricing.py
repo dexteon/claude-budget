@@ -89,6 +89,10 @@ def test_unknown_model_is_strict_by_default():
     assert price_for("anthropic.claude-haiku-4-5") == PRICING["claude-haiku-4-5"]
 
 
+def test_dated_snapshot_in_a_response_uses_the_alias_price():
+    assert price_for("claude-haiku-4-5-20251001", strict=False) == PRICING["claude-haiku-4-5"]
+
+
 def test_worst_case_and_fallback_bound():
     base = worst_case_usd("claude-opus-5-5", 1000, 1000)
     assert base == pytest.approx((1000 * 4 + 1000 * 20) / M)
