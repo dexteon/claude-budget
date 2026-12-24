@@ -149,7 +149,7 @@ class ClaudeBudget:
         model = params["model"]
         max_tokens = int(params["max_tokens"])
         mult = cache_write_multiplier(params)
-        fallbacks = "fallbacks" in params
+        fallbacks = params.get("fallbacks")
 
         def bound(n: int) -> float:
             return worst_case_usd(model, n, max_tokens, cache_multiplier=mult, fallbacks=fallbacks)
@@ -161,16 +161,23 @@ class ClaudeBudget:
         if use == "auto":
             use = has_media(params) or estimate > 0.5 * self._headroom(consumer, caps, cycle)
         if use:
-            count_kw = {k: params[k] for k in ("messages", "system", "tools") if k in params}
-            tags = self._tag_headers(consumer)
-            if tags:
-                count_kw["extra_headers"] = tags
-            try:
-                counted = client.messages.count_tokens(model=model, **count_kw).input_tokens
-                estimate = bound(int(counted) + extra_input_tokens)
-            except anthropic.APIError as exc:
-                log.info("claude_budget: count_tokens failed (%s); using char/4 heuristic", exc)
+            counted = self._count_tokens(client, params, consumer=consumer, default=None)
+            if counted is not None:
+                estimate = bound(counted + extra_input_tokens)
         return estimate
+
+    def _count_tokens(self, client: Any, params: Mapping[str, Any], *, consumer: str,
+                      default: int | None) -> int | None:
+        """Input tokens from the count endpoint, or ``default`` when it fails."""
+        count_kw = {k: params[k] for k in ("messages", "system", "tools") if k in params}
+        tags = self._tag_headers(consumer)
+        if tags:
+            count_kw["extra_headers"] = tags
+        try:
+            return int(client.messages.count_tokens(model=params["model"], **count_kw).input_tokens)
+        except anthropic.APIError as exc:
+            log.info("claude_budget: count_tokens failed (%s); using char/4 heuristic", exc)
+            return default
 
     def _after_spend(self, caps: Caps, cycle: Cycle) -> None:
         maybe_write_alert(
@@ -234,8 +241,10 @@ class ClaudeBudget:
             else:
                 message = api.create(**params)
         except anthropic.APIStatusError as exc:
-            # The API answered with an error status: nothing was generated.
-            self.ledger.finalize(row, status="error", cost_usd=0.0,
+            # An error status means nothing was generated. An error event inside a
+            # stream carries the stream's own 200, and its tokens may be billed.
+            cost = 0.0 if exc.status_code >= 400 else estimate
+            self.ledger.finalize(row, status="error", cost_usd=cost,
                                  request_id=getattr(exc, "request_id", None), error=str(exc)[:500])
             raise wrap_sdk_error(exc) from exc
         except BaseException as exc:
@@ -280,8 +289,12 @@ class ClaudeBudget:
                 raise TypeError(f"{req['custom_id']}: max_tokens is required")
             price_for(params["model"])
             params, _ = apply_defaults(params, default_effort=self.default_effort, allow_fallbacks=False)
+            tokens = heuristic_input_tokens(params)
+            if self.count_tokens_mode is True or (self.count_tokens_mode == "auto" and has_media(params)):
+                # A file or URL is a few characters here but thousands of tokens there.
+                tokens = self._count_tokens(client, params, consumer=consumer, default=tokens)
             estimate += worst_case_usd(
-                params["model"], heuristic_input_tokens(params), int(params["max_tokens"]),
+                params["model"], tokens, int(params["max_tokens"]),
                 cache_multiplier=cache_write_multiplier(params), batch=True,
             )
             prepared.append({"custom_id": req["custom_id"], "params": params})
@@ -294,7 +307,10 @@ class ClaudeBudget:
         try:
             batch = client.messages.batches.create(requests=prepared)
         except anthropic.APIError as exc:
-            self.ledger.finalize(row, status="error", cost_usd=0.0, error=str(exc)[:500])
+            # Same rule as _run: without an error status the batch may have been
+            # accepted, so keep the worst case on the books.
+            cost = 0.0 if isinstance(exc, anthropic.APIStatusError) else estimate
+            self.ledger.finalize(row, status="error", cost_usd=cost, error=str(exc)[:500])
             raise wrap_sdk_error(exc) from exc
         self.ledger.attach_batch(row, batch.id)
         return batch.id

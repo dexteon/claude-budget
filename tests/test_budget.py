@@ -249,6 +249,15 @@ def test_timeout_keeps_worst_case_on_the_books(make_budget, fake_client):
 # -- token counting -------------------------------------------------------------
 
 
+def test_error_inside_a_stream_keeps_worst_case_and_is_retryable(make_budget, fake_client):
+    fake_client.raise_exc = _sdk_error(anthropic.APIStatusError, 200)
+    b = make_budget()
+    with pytest.raises(RetryableAPIError):
+        b.call("finance", model="claude-haiku-4-5", max_tokens=1000, messages=MSG, stream=True)
+    row = b.ledger.rows()[0]
+    assert row["cost_usd"] == row["estimate_usd"] > 0
+
+
 def test_count_tokens_used_for_media_in_auto_mode(make_budget, fake_client):
     b = make_budget(count_tokens="auto")
     content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 400_000}},
@@ -258,9 +267,9 @@ def test_count_tokens_used_for_media_in_auto_mode(make_budget, fake_client):
            messages=[{"role": "user", "content": content}])
     methods = [m for _, m, _ in fake_client.calls]
     assert methods[0] == "count_tokens"
-    # estimate based on 1500 counted tokens at the fallback-bounded rate, not 100k chars/4
+    # estimate based on 1500 counted tokens for both possible attempts, not 100k chars/4
     row = b.ledger.rows()[0]
-    assert row["estimate_usd"] == pytest.approx((1500 * 5 + 1000 * 25) / 1e6)
+    assert row["estimate_usd"] == pytest.approx((1500 * 2 + 1000 * 10 + 2500 * 5 + 1000 * 25) / 1e6)
 
 
 def test_count_tokens_skipped_when_cheap(make_budget, fake_client):
