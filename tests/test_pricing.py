@@ -105,6 +105,13 @@ def test_worst_case_and_fallback_bound():
     assert worst_case_usd("claude-haiku-4-5", 1000, 1000, batch=True) == pytest.approx(3000 / M)
 
 
+@pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5",
+                                   "claude-opus-5"])
+def test_default_fallbacks_reserve_a_second_attempt_on_every_model_that_has_them(model):
+    alone = worst_case_usd(model, 1000, 1000)
+    assert worst_case_usd(model, 1000, 1000, fallbacks="default") == pytest.approx(alone + (2000 * 5 + 1000 * 25) / M)
+
+
 def test_estimate_helpers():
     p = {"system": [{"type": "text", "text": "x" * 400, "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
          "messages": [{"role": "user", "content": "hi"}]}
