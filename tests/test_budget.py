@@ -331,6 +331,36 @@ def test_batch_reservation_counts_against_cap(make_budget):
         b.batch_submit("job-classify", _batch_requests(2))
 
 
+@pytest.mark.parametrize("exc, kept", [
+    (anthropic.APITimeoutError(request=httpx2.Request("POST", "https://x")), True),
+    (_sdk_error(anthropic.BadRequestError, 400), False),
+])
+def test_batch_submit_failure_keeps_the_cost_only_when_the_batch_may_run(make_budget, fake_client, monkeypatch,
+                                                                         exc, kept):
+    def fail(**kw):
+        raise exc
+
+    monkeypatch.setattr(fake_client.messages.batches, "create", fail)
+    b = make_budget()
+    with pytest.raises((RetryableAPIError, NonRetryableAPIError)):
+        b.batch_submit("job-classify", _batch_requests())
+    (row,) = b.ledger.rows()
+    assert row["status"] == "error" and row["estimate_usd"] > 0
+    assert row["cost_usd"] == pytest.approx(row["estimate_usd"] if kept else 0)
+
+
+def test_batch_counts_tokens_for_a_document_by_url(make_budget, fake_client):
+    b = make_budget(count_tokens="auto")
+    fake_client.counted_tokens = 90_000
+    reqs = _batch_requests(2)
+    reqs[0]["params"]["messages"] = [{"role": "user", "content": [
+        {"type": "document", "source": {"type": "url", "url": "https://example.com/a.pdf"}}]}]
+    b.batch_submit("job-classify", reqs)
+    assert [m for _, m, _ in fake_client.calls] == ["count_tokens"]  # only the request with the document
+    (row,) = b.ledger.rows()
+    assert row["estimate_usd"] > 90_000 * 1 / 1e6 / 2
+
+
 def test_batch_rejects_betas(make_budget):
     reqs = _batch_requests(1)
     reqs[0]["params"]["betas"] = ["x"]
