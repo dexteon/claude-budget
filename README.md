@@ -128,7 +128,7 @@ Always check `msg.stop_reason == "refusal"` before reading content: a refusal ca
 
 ## How the budget is enforced
 
-1. **Before the call** the library computes a worst case: input tokens at list price (multiplied by 1.25, or by 2 for a 1-hour TTL, when the request carries `cache_control`), plus the full `max_tokens` as output. With fallbacks enabled it adds the cost of every attempt that can run, because each one is billed (for `"default"`, one more attempt at Opus 5 / Opus 4.8 prices). Input tokens come from a chars/4 heuristic. `client.messages.count_tokens` is called instead when the request has images or documents, or when the heuristic worst case exceeds half of the remaining headroom. `ClaudeBudget(count_tokens=True|False)` forces either way.
+1. **Before the call** the library computes a worst case: input tokens at list price (multiplied by 1.25, or by 2 for a 1-hour TTL, when the request carries `cache_control`), plus the full `max_tokens` as output. With fallbacks enabled it adds the cost of every attempt that can run, because each one is billed (for `"default"`, one more attempt at the price of the dearest model that can take over). Input tokens come from a chars/4 heuristic. `client.messages.count_tokens` is called instead when the request has images or documents, or when the heuristic worst case exceeds half of the remaining headroom. `ClaudeBudget(count_tokens=True|False)` forces either way.
 2. **Atomic check and reserve.** Inside one SQLite `BEGIN IMMEDIATE` transaction, the library checks the consumer cap and the global cap, then inserts a `reserved` row holding the estimate. Two processes can never both spend the same remaining headroom.
 3. **After the call** the row becomes `ok`, with the actual cost from `response.usage`. When a refusal fallback ran, `usage.iterations` is summed, each attempt priced at its own model.
 4. **Errors.** An HTTP error status is recorded as `error` at $0. A timeout, dropped connection or interrupted stream keeps the worst case on the books, since tokens may have been billed. A reservation left open by a killed process also keeps counting at its estimate. The CLI's `open` column shows these.
@@ -166,15 +166,18 @@ After each recorded spend, if global spend for the cycle is at least 80% of the 
 
 **Cycle:** from `reset_day` 00:00 UTC to the next `reset_day`, so the 29th through the 28th. In a month shorter than `reset_day`, the boundary falls on that month's last day: in a non-leap February the cycle resets on Feb 28.
 
-## Prices (as of 2026-09-25, from the `claude-api` skill)
+## Prices (as of 2026-12-30, from the [official pricing page](https://platform.claude.com/docs/en/about-claude/pricing))
 
 | Model | Input | Output | Cache read | Cache write 5m / 1h |
 |---|---|---|---|---|
-| `claude-opus-5-5` | $4 | $20 | $0.20 | $5 / $8 |
-| `claude-sonnet-5-5` | $2 | $10 | $0.20 | $2.50 / $4 |
+| `claude-fable-5-2` | $8 | $40 | $0.20 | $10 / $16 |
+| `claude-opus-5-6`, `claude-opus-5-5` | $4 | $20 | $0.20 | $5 / $8 |
+| `claude-sonnet-5-6`, `claude-sonnet-5-5` | $2 | $10 | $0.10 | $2.50 / $4 |
+| `claude-haiku-5-5`, prompt up to 100,000 tokens | $0.10 | $0.50 | $0.01 | $0.125 / $0.20 |
+| `claude-haiku-5-5`, prompt over 100,000 tokens | $0.50 | $2.50 | $0.05 | $0.625 / $1 |
 | `claude-haiku-4-5` | $1 | $5 | $0.10 | $1.25 / $2 |
 
-Per MTok. The Batch API is 50% of every line. Possible fallback targets (Opus 5, Opus 4.8, etc.) are in `claude_budget/pricing.py`, so a fallback attempt is priced correctly.
+Per MTok. The Batch API is 50% of every line. For Haiku 5.5 the whole prompt counts, cache reads and writes included. The estimate before a call uses its higher price from 70,000 tokens on, because the token count is a guess at that point. Possible fallback targets (Opus 5, Opus 4.8, etc.) are in `claude_budget/pricing.py`, so a fallback attempt is priced correctly.
 
 ## Ledger schema
 

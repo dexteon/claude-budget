@@ -15,6 +15,8 @@ from .pricing import (
     price_for,
 )
 
+# Token counts here can be a rough guess, so the price for long prompts applies from this share of its limit on.
+LONG_PROMPT_MARGIN = 0.7
 CHARS_PER_TOKEN = 4  # heuristic from the spec; count_tokens is used when it matters
 _MEDIA_TYPES = {"image", "document", "search_result", "container_upload"}
 _INPUT_KEYS = ("system", "messages", "tools")
@@ -83,7 +85,7 @@ def worst_case_usd(
     Output that a declined attempt wrote is input to the next one."""
 
     def attempt(m: str, tokens_in: int, tokens_out: int) -> float:
-        p = price_for(m)
+        p = price_for(m).for_prompt(tokens_in / LONG_PROMPT_MARGIN)
         return (tokens_in * p.input * cache_multiplier + tokens_out * p.output) / MTOK
 
     total = attempt(model, input_tokens, max_tokens)

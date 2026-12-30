@@ -12,7 +12,14 @@ M = 1_000_000
 
 @pytest.mark.parametrize(
     "model, inp, out",
-    [("claude-opus-5-5", 4.0, 20.0), ("claude-sonnet-5-5", 2.0, 10.0), ("claude-haiku-4-5", 1.0, 5.0)],
+    [
+        ("claude-fable-5-2", 8.0, 40.0),
+        ("claude-opus-5-6", 4.0, 20.0),
+        ("claude-opus-5-5", 4.0, 20.0),
+        ("claude-sonnet-5-6", 2.0, 10.0),
+        ("claude-sonnet-5-5", 2.0, 10.0),
+        ("claude-haiku-4-5", 1.0, 5.0),
+    ],
 )
 def test_list_prices(model, inp, out):
     assert cost_usd(model, TokenUsage(input_tokens=M)) == pytest.approx(inp)
@@ -23,8 +30,11 @@ def test_list_prices(model, inp, out):
 @pytest.mark.parametrize(
     "model, read, write5, write1h",
     [
+        ("claude-fable-5-2", 0.20, 10.0, 16.0),
+        ("claude-opus-5-6", 0.20, 5.0, 8.0),
         ("claude-opus-5-5", 0.20, 5.0, 8.0),
-        ("claude-sonnet-5-5", 0.20, 2.5, 4.0),
+        ("claude-sonnet-5-6", 0.10, 2.5, 4.0),
+        ("claude-sonnet-5-5", 0.10, 2.5, 4.0),
         ("claude-haiku-4-5", 0.10, 1.25, 2.0),
     ],
 )
@@ -39,6 +49,26 @@ def test_batch_is_half_of_everything(model):
     u = TokenUsage(input_tokens=12_345, cache_creation_5m_tokens=2_000, cache_creation_1h_tokens=1_000,
                    cache_read_tokens=50_000, output_tokens=7_777)
     assert cost_usd(model, u, batch=True) == pytest.approx(cost_usd(model, u) / 2)
+
+
+def test_haiku_5_5_pays_more_for_a_prompt_over_100k_tokens():
+    # The whole prompt counts, cache reads and writes included, and then every token has the higher price.
+    at = TokenUsage(input_tokens=40_000, cache_creation_5m_tokens=10_000, cache_read_tokens=50_000, output_tokens=1_000)
+    over = TokenUsage(input_tokens=40_001, cache_creation_5m_tokens=10_000, cache_read_tokens=50_000, output_tokens=1_000)
+    assert cost_usd("claude-haiku-5-5", at) == pytest.approx((40_000 * 0.10 + 10_000 * 0.125 + 50_000 * 0.01 + 1_000 * 0.50) / M)
+    assert cost_usd("claude-haiku-5-5", over) == pytest.approx((40_001 * 0.50 + 10_000 * 0.625 + 50_000 * 0.05 + 1_000 * 2.50) / M)
+
+
+def test_haiku_5_5_estimate_uses_the_higher_price_before_the_limit():
+    assert worst_case_usd("claude-haiku-5-5", 60_000, 1_000) == pytest.approx((60_000 * 0.10 + 1_000 * 0.50) / M)
+    assert worst_case_usd("claude-haiku-5-5", 80_000, 1_000) == pytest.approx((80_000 * 0.50 + 1_000 * 2.50) / M)
+
+
+def test_estimate_with_default_fallbacks_covers_the_dearest_permitted_model():
+    alone = worst_case_usd("claude-opus-5-6", 1_000, 500)
+    both = worst_case_usd("claude-opus-5-6", 1_000, 500, fallbacks="default")
+    assert both - alone == pytest.approx((1_500 * 5 + 500 * 25) / M)
+    assert worst_case_usd("claude-haiku-5-5", 1_000, 500, fallbacks="default") == worst_case_usd("claude-haiku-5-5", 1_000, 500)
 
 
 def test_mixed_usage_opus_by_hand():

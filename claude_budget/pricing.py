@@ -1,10 +1,14 @@
 """Price table and cost math.
 
-Source: the ``claude-api`` skill (models table cached 2026-09-25, and
-``shared/prompt-caching.md`` "Economics"):
+Source: https://platform.claude.com/docs/en/about-claude/pricing, read on
+2026-12-30:
 
-* Opus 5.5 $4 / $20 per MTok, cache read $0.20 (0.05x input).
-* Sonnet 5.5 $2 / $10 per MTok, cache read $0.20 (0.1x input).
+* Fable 5.2 $8 / $40 per MTok, cache read $0.20 (0.025x input).
+* Opus 5.6 and 5.5 $4 / $20 per MTok, cache read $0.20 (0.05x input).
+* Sonnet 5.6 and 5.5 $2 / $10 per MTok, cache read $0.10 (0.05x input).
+* Haiku 5.5 $0.10 / $0.50 per MTok, cache read $0.01. A request whose prompt
+  is over 100,000 tokens (cache reads and writes count) pays $0.50 / $2.50 and
+  $0.05 for all of its tokens.
 * Haiku 4.5 $1 / $5 per MTok, cache read 0.1x input = $0.10.
 * Cache writes: 1.25x input for the 5 minute TTL, 2x input for the 1 hour TTL.
 * Batch API: 50% of every line item.
@@ -22,7 +26,7 @@ from typing import Any, Mapping
 
 from .errors import UnknownModel
 
-PRICING_AS_OF = "2026-09-25"
+PRICING_AS_OF = "2026-12-30"
 MTOK = 1_000_000
 
 CACHE_WRITE_5M_MULTIPLIER = 1.25
@@ -35,6 +39,14 @@ class ModelPrice:
     input: float  # USD per MTok, uncached input
     output: float  # USD per MTok
     cache_read: float  # USD per MTok
+    long_over: int | None = None  # prompts with more tokens than this pay ``long``
+    long: ModelPrice | None = None
+
+    def for_prompt(self, prompt_tokens: float) -> ModelPrice:
+        """The row that applies to a request with this many prompt tokens."""
+        if self.long is not None and self.long_over is not None and prompt_tokens > self.long_over:
+            return self.long
+        return self
 
     @property
     def cache_write_5m(self) -> float:
@@ -47,10 +59,17 @@ class ModelPrice:
 
 PRICING: dict[str, ModelPrice] = {
     # Primary models used by the pipelines.
+    "claude-opus-5-6": ModelPrice(input=4.00, output=20.00, cache_read=0.20),
     "claude-opus-5-5": ModelPrice(input=4.00, output=20.00, cache_read=0.20),
-    "claude-sonnet-5-5": ModelPrice(input=2.00, output=10.00, cache_read=0.20),
+    "claude-sonnet-5-6": ModelPrice(input=2.00, output=10.00, cache_read=0.10),
+    "claude-sonnet-5-5": ModelPrice(input=2.00, output=10.00, cache_read=0.10),
+    "claude-haiku-5-5": ModelPrice(
+        input=0.10, output=0.50, cache_read=0.01,
+        long_over=100_000, long=ModelPrice(input=0.50, output=2.50, cache_read=0.05),
+    ),
     "claude-haiku-4-5": ModelPrice(input=1.00, output=5.00, cache_read=0.10),
     # Possible refusal-fallback targets and other current models.
+    "claude-fable-5-2": ModelPrice(input=8.00, output=40.00, cache_read=0.20),
     "claude-fable-5-1": ModelPrice(input=10.00, output=50.00, cache_read=0.25),
     "claude-fable-5": ModelPrice(input=10.00, output=50.00, cache_read=1.00),
     "claude-opus-5": ModelPrice(input=5.00, output=25.00, cache_read=0.50),
@@ -67,6 +86,10 @@ FALLBACK_CANDIDATES: dict[str, tuple[str, ...]] = {
     "claude-opus-5-5": ("claude-opus-5", "claude-opus-4-8"),
     "claude-sonnet-5-5": ("claude-opus-5", "claude-opus-4-8"),
     # Not on by default, but a caller can pass fallbacks="default" with these too.
+    # Haiku 5.5 is absent because it has no fallback model.
+    "claude-opus-5-6": ("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"),
+    "claude-sonnet-5-6": ("claude-sonnet-5-5", "claude-sonnet-5"),
+    "claude-fable-5-2": ("claude-fable-5-1", "claude-opus-5", "claude-opus-4-8"),
     "claude-fable-5-1": ("claude-opus-5", "claude-opus-4-8"),
     "claude-fable-5": ("claude-opus-5", "claude-opus-4-8"),
     "claude-opus-5": ("claude-opus-4-8",),
@@ -120,7 +143,9 @@ class TokenUsage:
 
 def cost_usd(model: str, usage: TokenUsage, *, batch: bool = False, strict: bool = True) -> float:
     """Exact list-price cost of one attempt."""
-    p = price_for(model, strict=strict)
+    p = price_for(model, strict=strict).for_prompt(
+        usage.input_tokens + usage.cache_creation_tokens + usage.cache_read_tokens
+    )
     total = (
         usage.input_tokens * p.input
         + usage.cache_creation_5m_tokens * p.cache_write_5m
