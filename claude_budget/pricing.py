@@ -66,6 +66,10 @@ PRICING: dict[str, ModelPrice] = {
 FALLBACK_CANDIDATES: dict[str, tuple[str, ...]] = {
     "claude-opus-5-5": ("claude-opus-5", "claude-opus-4-8"),
     "claude-sonnet-5-5": ("claude-opus-5", "claude-opus-4-8"),
+    # Not on by default, but a caller can pass fallbacks="default" with these too.
+    "claude-fable-5-1": ("claude-opus-5", "claude-opus-4-8"),
+    "claude-fable-5": ("claude-opus-5", "claude-opus-4-8"),
+    "claude-opus-5": ("claude-opus-4-8",),
 }
 
 # The most expensive row, used to price an unexpected served model so that
